@@ -10,13 +10,6 @@ jobs:
   recognition:
     runs-on: [self-hosted, Linux, X64, linux-native]
     steps:
-      - name: Prepare isolated Ubuntu build environment
-        shell: bash
-        run: |
-          set -euo pipefail
-          export DEBIAN_FRONTEND=noninteractive
-          apt-get update
-          apt-get install -y ca-certificates sudo git curl jq gh unzip zip xz-utils build-essential
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
@@ -31,8 +24,10 @@ jobs:
       - name: Independent formatter image (test oracle only)
         run: |
           set -euo pipefail
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends jfsutils
+          for p in jfsutils; do
+            status=$(dpkg-query -W -f='${Status}' "$p" 2>/dev/null || true)
+            [[ "$status" == 'install ok installed' ]] || { echo "::error::Missing native prerequisite $p"; exit 1; }
+          done
           truncate -s 134217728 build/foreign.img
           mkfs.jfs -q build/foreign.img
           # Print both real superblock headers to diagnose profile rejection.
@@ -47,11 +42,6 @@ jobs:
           make clean
           make CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" check
 
-    container:
-      image: ubuntu:24.04
-    defaults:
-      run:
-        shell: bash
   publish:
     needs: recognition
     if: github.ref == 'refs/heads/main'
@@ -59,13 +49,6 @@ jobs:
     permissions:
       contents: write
     steps:
-      - name: Prepare isolated Ubuntu build environment
-        shell: bash
-        run: |
-          set -euo pipefail
-          export DEBIAN_FRONTEND=noninteractive
-          apt-get update
-          apt-get install -y ca-certificates sudo git curl jq gh unzip zip xz-utils build-essential
       - uses: actions/checkout@v4
       - uses: actions/checkout@v4
         with:
@@ -111,18 +94,19 @@ jobs:
             cmp "docs/JFS.pdf" "$work/extract/$pdf"
             test "$(nm -D --defined-only "$work/extract/$so" | awk '{print $3}')" = infiltrator_filesystem_api_v2
           done
-          test ! -e "/$pdf"
-          test ! -e "/$so"
-          sudo dpkg -i "$work/native/$deb"
-          cmp "docs/JFS.pdf" "/$pdf"
-          cmp "$work/extract/$so" "/$so"
-          sudo dpkg --purge infiltrator-filesystem-jfs
-          test ! -e "/$pdf"
-          test ! -e "/$so"
+          package_root="$work/test-root"
+          mkdir -p "$package_root" "$work/control"
+          dpkg-deb -e "$work/native/$deb" "$work/control"
+          for hook in preinst postinst prerm postrm triggers; do test ! -e "$work/control/$hook"; done
+          deps=$(dpkg-deb -f "$work/native/$deb" Depends)
+          if [[ -n "$deps" ]]; then dpkg-checkbuilddeps -d "$deps" /dev/null; fi
+          test ! -e "$package_root/$pdf"
+          test ! -e "$package_root/$so"
+          dpkg --force-not-root --force-depends --log="$work/dpkg.log" --root "$package_root" --install "$work/native/$deb"
+          cmp "docs/JFS.pdf" "$package_root/$pdf"
+          cmp "$work/extract/$so" "$package_root/$so"
+          dpkg --force-not-root --log="$work/dpkg.log" --root "$package_root" --purge infiltrator-filesystem-jfs
+          test ! -e "$package_root/$pdf"
+          test ! -e "$package_root/$so"
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
           gh release create "v$version" --target "$GITHUB_SHA" --title "JFS v$version" --notes "Bounded clean Linux JFS version 1/2, 4 KiB block, inline log offline reader. Native block/inode map and inline directory roots, sparse and unrecorded reads supported. Independent empty formatter and populated structural payload fixtures passed; independent populated media, external directory trees, full Unicode, mutation and physical BOOT remain unqualified." "dist/$deb" "$run"
-    container:
-      image: ubuntu:24.04
-    defaults:
-      run:
-        shell: bash
