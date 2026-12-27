@@ -78,11 +78,7 @@ static const IfsFsGroupHeaderV2 *query(uint32_t id,uint32_t min,uint32_t max){
 }
 static const IfsFsModuleApiV2 api={
  .abi_version=2,.structure_bytes=sizeof(IfsFsModuleApiV2),.format_id="jfs",
-#ifdef IFS_FREESTANDING
- .runtime_profiles=IFS_FS_PROFILE_FREESTANDING,
-#else
- .runtime_profiles=IFS_FS_PROFILE_HOSTED,
-#endif
+    .runtime_profiles = IFS_FS_PROFILE_HOSTED | IFS_FS_PROFILE_FREESTANDING | IFS_FS_PROFILE_FIRMWARE,
  .group_mask=IFS_FS_GROUP_BIT(IFS_FS_GROUP_CORE)|IFS_FS_GROUP_BIT(IFS_FS_GROUP_VOLUME),.query_group=query
 };
 __attribute__((visibility("default"))) const IfsFsModuleApiV2 *infiltrator_filesystem_api_v2(void){return &api;}

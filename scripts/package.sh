@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-3.0-or-later
-# One package owns the tested hosted carrier and its reference manual.
+# One package owns the tested standalone driver and its reference manual.
 set -eu
 name=JFS
 slug=jfs
