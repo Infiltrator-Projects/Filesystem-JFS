@@ -51,7 +51,9 @@ static int geometry(const Volume *v,State *s)
         return IFS_FS_UNSUPPORTED;
     clear_bytes(s,sizeof(*s));
     unsigned total=(unsigned)(bytes/B);
-    s->phys=9;while((1u<<s->phys)<v->host->logical_sector_bytes)s->phys++;
+    /* JFS uses PBSIZE (512) units in s_size even when Common V2
+     * transfers whole 4096-byte pages to a 4K-sector backing image. */
+    s->phys=9;
     s->logn=((total+65535)/65536)*256;s->log=total-s->logn;
     s->workspace=51+(s->log+32767)/32768;s->end=s->log-s->workspace;
     s->groups=(s->end+AG-1)/AG;s->aim=BMAP+5+s->groups;s->fmap=s->aim+6;
@@ -92,7 +94,7 @@ static void extent_inode(uint8_t *p,unsigned stamp,unsigned fileset,unsigned id,
                          const Run *runs,unsigned count)
 {
     common_inode(p,stamp,fileset,id,table,mode,n,size);
-    p[240]=3;p16(p+242,count+2);p16(p+244,18);
+    p[240]=0x83;p16(p+242,count+2);p16(p+244,18);
     unsigned pos=0;
     for(unsigned k=0;k<count;k++){
         uint8_t *xad=p+256+16*k;
@@ -166,10 +168,10 @@ static void tree(const State *s,Table *t)
     p32(inode+40,2);uint8_t *p=inode+224;p32(p+20,2);
     uint8_t *index=p+24;unsigned k=1;
     if(t->external){
-        p[16]=5;p[17]=1;index[0]=1;pxd(p+32,table+4,1);p[40]=255;slots(p,2,9);
+        p[16]=0x85;p[17]=1;index[0]=1;pxd(p+32,table+4,1);p[40]=255;slots(p,2,9);
         p=t->dir;p[16]=BT_LEAF|0x30;p[20]=128;p[21]=1;pxd(p+24,table+4,1);
         index=p+32;k=5;
-    }else p[16]=3;
+    }else p[16]=0x83;
     p[17]=(uint8_t)n;
     for(unsigned j=0;j<n;j++){
         unsigned i=order[j];const File *f=s->file+i;
