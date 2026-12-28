@@ -29,7 +29,10 @@ static int mount_volume(const IfsFsHostRuntimeV2 *h,void **out,IfsFsVolumeInfoV2
     int rc=conflict(writer)?IFS_FS_BUSY:probe(h,&variant);
     if(!rc){
         uint8_t sb[512];rc=ifs_fs_host_read_bytes_v2(h,8u*B,sb,sizeof(sb));
-        if(!rc&&(variant!=1||le32(sb+36)!=FLAGS||le32(sb+16)!=B)){
+        /* Native mounts update s_logdev and s_logserial without
+         * changing the format version or aggregate flags. */
+        if(!rc&&(variant!=1||le32(sb+36)!=FLAGS||le32(sb+16)!=B||
+                 le32(sb+64)||le32(sb+68))){
             rc=writer?IFS_FS_UNSUPPORTED:mount_foreign(h,out,info);
         }else if(!rc){
             Volume *v=new_volume(h);

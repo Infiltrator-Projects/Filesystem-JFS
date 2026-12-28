@@ -289,8 +289,7 @@ static int resolve(const Volume*v,const char*path,uint8_t*inode,const char**name
  if(!v||!path||path[0]!='/')return IFS_FS_INVALID;
  int rc=load_inode(v,2,inode);if(rc)return rc;
  *name=path;*length=1;const char*p=path+1;
- for(unsigned depth=0;*p;depth++){
-  if(depth>=64u)return IFS_FS_UNSUPPORTED;
+ while (*p) {
   unsigned n=0;while(p[n]&&p[n]!='/'){if(n==255u)return IFS_FS_INVALID;n++;}
   if(!n||(n==1u&&p[0]=='.')||(n==2u&&p[0]=='.'&&p[1]=='.'))return IFS_FS_INVALID;
   uint32_t id;char found[256];unsigned fn;
