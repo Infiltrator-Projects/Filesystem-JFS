@@ -181,9 +181,9 @@ static int directory(const Volume*v,const uint8_t*inode,const char*name,unsigned
   limit=128;firstslot=5;order=p+32;
  }else if(flag!=(BT_ROOT|BT_LEAF))return IFS_FS_UNSUPPORTED;
  unsigned count=p[17],free=p[18],head=p[19];
- if(count>20u)return IFS_FS_UNSUPPORTED;
  if(count>limit-firstslot||free>limit-firstslot)return IFS_FS_CORRUPT;
- int match=0;char names[20][256];unsigned lengths[20];
+ /* External directory leaves use five reserved slots. */
+ int match=0;char names[128-5][256];unsigned lengths[128-5];
  for(unsigned i=0;i<count;i++){
   unsigned slot=order[i];if(slot<firstslot||slot>=limit||used[slot])return IFS_FS_CORRUPT;
   used[slot]=1;
