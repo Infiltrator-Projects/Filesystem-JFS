@@ -158,12 +158,12 @@ static int profile(IfsFsFormatProfileV2 *p)
 {
     if(!p||p->structure_bytes<sizeof(*p))return IFS_FS_INVALID;
     *p=(IfsFsFormatProfileV2){.structure_bytes=sizeof(*p),
-        .flags=IFS_1_ACCEPTS_LABEL|IFS_1_REQUIRE_CHECK,
+        .flags=IFS_FS_FORMAT_ACCEPTS_LABEL|IFS_FS_FORMAT_REQUIRE_CHECK,
         .format_variant=1,.probe_variant=1,.exact_block_bytes=B,
         .layout=IFS_FS_LAYOUT_MULTI_EXTENT,.minimum_bytes=64u<<20,
         .recommended_bytes=256u<<20,.maximum_bytes=UINT64_C(2)<<30};
     return 0;
 }
 static const IfsFsFormatProfileOpsV2 format_ops={
-    .header={2,sizeof(format_ops),IFS_FS_GROUP_FORMAT_PROFILE,0,IFS_1_PROFILE_DEFAULT},
+    .header={2,sizeof(format_ops),IFS_FS_GROUP_FORMAT_PROFILE,0,IFS_FS_FORMAT_PROFILE_DEFAULT},
     .get_default=profile};
