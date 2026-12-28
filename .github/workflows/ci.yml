@@ -36,6 +36,14 @@ jobs:
           sha256sum build/foreign.img > build/before
           build/test_jfs ./build/JFS.so build/foreign.img
           sha256sum -c build/before
+      - name: Check native volumes against independent jfsutils
+        run: |
+          set -euo pipefail
+          for sector in 512 4096; do
+            build/test_offline ./build/JFS.so "build/native-$sector.img" "$sector"
+            LC_ALL=C fsck.jfs -fn "build/native-$sector.img" 2>&1 | tee "build/check-$sector.log"
+            grep -Fq 'Filesystem is clean.' "build/check-$sector.log"
+          done
       - name: Sanitizer qualification
         run: |
           make clean
