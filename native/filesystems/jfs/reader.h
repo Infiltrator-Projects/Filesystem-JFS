@@ -3,7 +3,7 @@
  * dmap, IAG and directory slot structures of the pinned format source.
  * No journal replay; a clean exclusive host and validated allocation
  * map are prerequisites. The first namespace profile uses inline
- * directory leaf roots; external directory pages fail closed.
+ * roots and the bounded one-page external directory layout.
  */
 #define PAGE 4096u
 #define MAP_MAX_BLOCKS (UINT64_C(1)<<23)
@@ -23,6 +23,8 @@ typedef struct {
  uint8_t imap[512],bmap[512];
  uint8_t *allocated;
  int verified;
+ void *state,*plan;
+ unsigned dirty;
 } Volume;
 
 static IfsFsSessionRegistryV2 sessions = IFS_FS_SESSION_REGISTRY_INIT_V2;
@@ -159,21 +161,32 @@ static int load_inode(const Volume*v,uint32_t id,uint8_t*out)
 }
 static int name_equal(const char*a,const char*b,unsigned n)
 {for(unsigned k=0;k<n;k++)if(a[k]!=b[k])return 0;return 1;}
-/* Inline directory B+tree leaf. Walk the actual sorted head-slot table
- * and validate every continuation and the complete freelist. UTF-16LE
- * ASCII subset is explicit; non-ASCII names and external trees are
- * refused until their Unicode collation and slot ownership are qualified. */
+/* Inline leaves and a single external 4 KiB leaf. Check the complete
+ * slot allocation, continuation chains and native sorted table. */
 static int directory(const Volume*v,const uint8_t*inode,const char*name,unsigned length,
                      uint32_t index,uint32_t *id,char*out,unsigned *outlen)
 {
  if((le32(inode+52)&MODE_MASK)!=MODE_DIR)return IFS_FS_INVALID;
- const uint8_t*p=inode+224;unsigned flag=p[16],count=p[17],free=p[18],head=p[19];
- if((flag&(BT_ROOT|BT_LEAF|BT_INTERNAL))!=(BT_ROOT|BT_LEAF))return IFS_FS_UNSUPPORTED;
- if(count>8u||free>8u||!le32(p+20))return IFS_FS_CORRUPT;
- unsigned used=1;int match=0;char names[8][256];unsigned lengths[8];
+ const uint8_t*p=inode+224,*order=p+24;
+ uint8_t page[PAGE],used[128]={0};unsigned limit=9,firstslot=1;
+ if(!le32(p+20))return IFS_FS_CORRUPT;
+ unsigned flag=p[16]&7u;
+ if(flag==(BT_ROOT|BT_INTERNAL)){
+  if(p[17]!=1u||p[24]!=1u||pxd_length(p+32)!=1u||p[40]!=255u||p[41])return IFS_FS_UNSUPPORTED;
+  uint64_t addr=pxd_address(p+32);
+  int rc=raw(v,addr,page,PAGE);if(rc)return rc;
+  p=page;
+  if((p[16]&7)!=BT_LEAF||le64(p)||le64(p+8)||p[20]!=128||p[21]!=1||
+     pxd_address(p+24)!=addr||pxd_length(p+24)!=1)return IFS_FS_CORRUPT;
+  limit=128;firstslot=5;order=p+32;
+ }else if(flag!=(BT_ROOT|BT_LEAF))return IFS_FS_UNSUPPORTED;
+ unsigned count=p[17],free=p[18],head=p[19];
+ if(count>20u)return IFS_FS_UNSUPPORTED;
+ if(count>limit-firstslot||free>limit-firstslot)return IFS_FS_CORRUPT;
+ int match=0;char names[20][256];unsigned lengths[20];
  for(unsigned i=0;i<count;i++){
-  unsigned slot=p[24+i];if(!slot||slot>=9u||(used&(1u<<slot)))return IFS_FS_CORRUPT;
-  used|=1u<<slot;
+  unsigned slot=order[i];if(slot<firstslot||slot>=limit||used[slot])return IFS_FS_CORRUPT;
+  used[slot]=1;
   const uint8_t*d=p+slot*32u;unsigned n=d[5],next=d[4],at=0;
   uint32_t number=le32(d);
   if(!n||number<2u)return IFS_FS_CORRUPT;
@@ -183,8 +196,8 @@ static int directory(const Volume*v,const uint8_t*inode,const char*name,unsigned
    names[i][at++]=(char)c;
   }
   while(at<n){
-   if(!next||next>=9u||(used&(1u<<next)))return IFS_FS_CORRUPT;
-   used|=1u<<next;d=p+next*32u;
+   if(next<firstslot||next>=limit||used[next])return IFS_FS_CORRUPT;
+   used[next]=1;d=p+next*32u;
    unsigned take=n-at>15u?15u:n-at;
    if(d[1]!=take)return IFS_FS_CORRUPT;
    for(unsigned k=0;k<take;k++){
@@ -202,24 +215,27 @@ static int directory(const Volume*v,const uint8_t*inode,const char*name,unsigned
  }
  unsigned traversed=0;
  while(head!=255u){
-  if(!head||head>=9u||(used&(1u<<head))||traversed>=free)return IFS_FS_CORRUPT;
-  used|=1u<<head;head=p[head*32u];traversed++;
+  if(head<firstslot||head>=limit||used[head]||traversed>=free)return IFS_FS_CORRUPT;
+  used[head]=1;head=p[head*32u];traversed++;
  }
- if(traversed!=free||used!=0x1ffu)return IFS_FS_CORRUPT;
+ if(traversed!=free)return IFS_FS_CORRUPT;
+ for(unsigned k=firstslot;k<limit;k++)if(!used[k])return IFS_FS_CORRUPT;
  return match?IFS_FS_OK:name?IFS_FS_NOT_FOUND:IFS_FS_END;
 }
-static int info(void*volume,IfsFsVolumeInfoV2*out)
+static int info_raw(void*volume,IfsFsVolumeInfoV2*out)
 {
  Volume*v=volume;if(!v||!out||out->structure_bytes<sizeof(*out))return IFS_FS_INVALID;
- out->variant=v->version;out->max_name_bytes=255;out->block_bytes=PAGE;
+ out->variant=v->version;out->max_name_bytes=v->state?63:255;out->block_bytes=PAGE;
  out->total_bytes=v->host->volume_bytes;out->free_bytes=v->free*PAGE;return IFS_FS_OK;
 }
 static void destroy(Volume*v)
 {
+ if(v->state)v->host->release(v->host->context,v->state);
+ if(v->plan)v->host->release(v->host->context,v->plan);
  if(v->allocated)v->host->release(v->host->context,v->allocated);
  v->host->release(v->host->context,v);
 }
-static int mount_volume(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*vi)
+static int mount_foreign(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*vi)
 {
  uint8_t s[512],backup[512],page[PAGE],root[512];uint32_t version;
  if(!out||!vi||vi->structure_bytes<sizeof(*vi)||!ifs_fs_host_v2_valid(h))return IFS_FS_INVALID;
@@ -236,6 +252,7 @@ static int mount_volume(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*v
  Volume*v=h->allocate(h->context,sizeof(*v));if(!v)return IFS_FS_NO_MEMORY;
  ifs_fs_session_copy_host_v2(&v->runtime, h);
  v->host=&v->runtime;v->blocks=h->volume_bytes/PAGE;v->free=0;v->flags=flags;v->version=version;
+ v->state=v->plan=NULL;v->dirty=0;
  v->iags=0;v->stamp=0;v->allocated=NULL;v->verified=0;
  rc=aggregate_inode(v,2,v->bmap);if(!rc)rc=aggregate_inode(v,16,v->imap);
  if(!rc)rc=load_allocation(v);
@@ -252,7 +269,7 @@ static int mount_volume(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*v
   if(rc==IFS_FS_END)rc=0;
  }
  if(rc){destroy(v);return rc;}
- rc = info(v, vi);
+ rc = info_raw(v, vi);
     if (!rc) rc = ifs_fs_session_publish_v2(&sessions, &v->session, v, out);
     if (rc) destroy(v);
     return rc;
@@ -318,7 +335,7 @@ static int mounted_stat(void *handle, const char *path, IfsFsEntryV2 *entry)
     int rc = ifs_fs_session_lookup_v2(&sessions, handle, 0, &raw);
     if (rc) return rc;
     Volume *v = raw;
-    rc = stat_path(v, path, entry);
+    rc = v->dirty?IFS_FS_BUSY:stat_path(v, path, entry);
     ifs_fs_session_return_v2(&sessions, &v->session);
     return rc;
 }
@@ -329,7 +346,7 @@ static int mounted_directory_entry(void *handle, const char *path, uint32_t inde
     int rc = ifs_fs_session_lookup_v2(&sessions, handle, 0, &raw);
     if (rc) return rc;
     Volume *v = raw;
-    rc = list_path(v, path, index, entry);
+    rc = v->dirty?IFS_FS_BUSY:list_path(v, path, index, entry);
     ifs_fs_session_return_v2(&sessions, &v->session);
     return rc;
 }
@@ -340,7 +357,7 @@ static int mounted_read(void *handle, const char *path, uint64_t offset, void *b
     int rc = ifs_fs_session_lookup_v2(&sessions, handle, 0, &raw);
     if (rc) return rc;
     Volume *v = raw;
-    rc = read_path(v, path, offset, buffer, length);
+    rc = v->dirty?IFS_FS_BUSY:read_path(v, path, offset, buffer, length);
     ifs_fs_session_return_v2(&sessions, &v->session);
     return rc;
 }
@@ -351,7 +368,7 @@ static int mounted_query(void *handle, IfsFsVolumeInfoV2 *out)
     int rc = ifs_fs_session_lookup_v2(&sessions, handle, 0, &raw);
     if (rc) return rc;
     Volume *v = raw;
-    rc = info(v, out);
+    rc = info_raw(v, out);
     ifs_fs_session_return_v2(&sessions, &v->session);
     return rc;
 }

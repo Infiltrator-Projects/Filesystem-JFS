@@ -123,7 +123,7 @@ int main(int argc,char **argv){
  IfsFsModuleApiEntryV2 get=(IfsFsModuleApiEntryV2)dlsym(lib,IFS_FS_COMMON_EXPORT_V2);assert(get);
  const IfsFsModuleApiV2*a=get();assert(ifs_fs_api_v2_valid(a,"jfs"));
  const IfsFsCoreOpsV2*core=(const void*)ifs_fs_group_v2(a,IFS_FS_GROUP_CORE);
- assert(core&&core->mount&&core->read&&!core->write&&!ifs_fs_group_v2(a,IFS_FS_GROUP_DEFRAG));
+ assert(core&&core->mount&&core->read&&core->write&&core->header.capabilities==IFS_FS_CORE_ALL&&ifs_fs_group_v2(a,IFS_FS_GROUP_DEFRAG));
  struct context c={.fd=-1,.bytes=SIZE};
  if(argc==3){struct stat st;c.fd=open(argv[2],O_RDONLY);assert(c.fd>=0&&!fstat(c.fd,&st)&&st.st_size>0);c.bytes=(uint64_t)st.st_size;}
  else {image=calloc(1,SIZE);assert(image);}

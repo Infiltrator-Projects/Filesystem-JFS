@@ -80,11 +80,97 @@ int main(int argc,char **argv)
     CHECK(vol->format(&ro,variant,NULL,0)==IFS_FS_ACCESS);
     CHECK(vol->format(&h,3,NULL,0)==IFS_FS_UNSUPPORTED&&!m.writes);
     IfsFsVolumeInfoV2 info={.structure_bytes=sizeof(info)};
-    void *mount=NULL;
+    void *mount=NULL,*other=NULL;
     CHECK(!vol->format(&h,variant,"TEST",0));
-    ro.capabilities|=IFS_FS_HOST_EXCLUSIVE;
-    CHECK(!core->mount(&ro,&mount,&info)&&info.free_bytes>0);
+    CHECK(!core->mount(&h,&mount,&info));
+    CHECK(core->mount(&ro,&other,&info)==IFS_FS_BUSY&&!other);
+    CHECK(vol->format(&h,variant,NULL,0)==IFS_FS_BUSY);
+    static uint8_t src[16515075],got[16515075];
+    for(unsigned j=0;j<sizeof(src);j++)src[j]=(uint8_t)((j>>12)^j^0xa5);
+    CHECK(!core->create(mount,"/large",IFS_FS_ENTRY_FILE));
+    CHECK(!core->write(mount,"/large",0,src,4096));
+    CHECK(!core->create(mount,"/blocker",IFS_FS_ENTRY_FILE));
+    CHECK(!core->write(mount,"/blocker",0,"KEEP",4));
+    CHECK(!core->write(mount,"/large",4096,src+4096,sizeof(src)-4096));
+    CHECK(!core->rename(mount,"/large","/long-filename-across-slots.bin"));
+    CHECK(!core->write(mount,"/long-filename-across-slots.bin",4093,"ABCDEF",6));
+    memcpy(src+4093,"ABCDEF",6);
+    uint64_t count=0;
+    CHECK(!vol->check(mount,0,&count)&&!count);
     CHECK(!core->unmount(mount));
+    CHECK(!core->mount(&ro,&mount,&info));
+    CHECK(!core->read(mount,"/long-filename-across-slots.bin",0,got,sizeof(got)));
+    CHECK(!memcmp(got,src,sizeof(got)));
+    CHECK(!vol->check(mount,0,&count)&&!count);
+    CHECK(!core->unmount(mount));
+    const IfsFsDefragOpsV2 *d=(const void *)ifs_fs_group_v2(api,IFS_FS_GROUP_DEFRAG);
+    CHECK(d&&d->recover&&d->plan&&d->verify&&d->execute);
+    const char *path="/long-filename-across-slots.bin";
+    for(unsigned policy=0;policy<=10;policy+=10){
+        for(unsigned fault=1;fault<=6;fault++){
+            CHECK(!core->mount(&h,&mount,&info));
+            /* Replacing the same two blocks twice may naturally join
+             * the original neighbours. Split only a contiguous file,
+             * then require two actual physical runs before injection. */
+            IfsFsExtentV2 initial[2];unsigned used=0;
+            CHECK(!d->map(mount,path,0,initial,2,&used));
+            if(used==1){
+                CHECK(!core->write(mount,path,8388608,src+8388608,4096));
+                CHECK(!d->map(mount,path,0,initial,2,&used));
+            }
+            CHECK(used==2);
+            void *plan=NULL;uint64_t moved=0;
+            CHECK(!d->plan(mount,"/",policy,&plan)&&plan);
+            CHECK(core->write(mount,path,0,"X",1)==IFS_FS_BUSY);
+            CHECK(d->verify(mount,plan)==IFS_FS_BUSY);
+            if(fault<=5){
+                m.fail_flush=fault;
+                int rc=d->execute(mount,plan,&moved);
+                if(rc!=IFS_FS_IO_ERROR||m.fail_flush)fprintf(stderr,"policy=%u fault=%u remaining=%u rc=%d\n",policy,fault,m.fail_flush,rc);
+                CHECK(rc==IFS_FS_IO_ERROR&&!m.fail_flush);
+            }else{
+                CHECK(!d->execute(mount,plan,&moved)&&moved>=sizeof(src));
+                CHECK(!d->verify(mount,plan));
+                IfsFsExtentV2 range[2];unsigned n=0;
+                CHECK(!d->map(mount,path,0,range,2,&n)&&n==1&&range->length==sizeof(src));
+            }
+            d->release_plan(mount,plan);
+            CHECK(d->verify(mount,plan)==IFS_FS_INVALID);
+            CHECK(!core->unmount(mount));
+            CHECK(!core->mount(&h,&mount,&info));
+            CHECK(!d->recover(mount,0,&count)&&count==(fault>=2&&fault<=4));
+            CHECK(!d->recover(mount,0,&count)&&!count);
+            CHECK(!vol->check(mount,0,&count)&&!count);
+            CHECK(!core->read(mount,path,0,got,sizeof(got))&&!memcmp(got,src,sizeof(got)));
+            CHECK(!core->read(mount,"/blocker",0,got,4)&&!memcmp(got,"KEEP",4));
+            CHECK(!core->unmount(mount));
+        }
+        printf("JFS sector %u policy %u five interruption points, three repairs PASS\n",m.sector,policy);
+    }
+    CHECK(!core->mount(&h,&mount,&info));
+    CHECK(!core->create(mount,"/tail",IFS_FS_ENTRY_FILE));
+    CHECK(!core->write(mount,"/tail",0,src,8192));
+    CHECK(!core->truncate(mount,"/tail",511));
+    CHECK(!core->write(mount,"/tail",65536,"Z",1));
+    CHECK(!core->read(mount,"/tail",0,got,65537)&&!memcmp(got,src,511)&&got[65536]=='Z');
+    for(unsigned i=511;i<65536;i++)CHECK(!got[i]);
+    CHECK(!core->remove(mount,"/tail"));
+    CHECK(!core->unmount(mount));
+    CHECK(!core->mount(&ro,&mount,&info));
+    CHECK(core->read(mount,"/tail",0,got,1)==IFS_FS_NOT_FOUND);
+    CHECK(!core->unmount(mount));
+    CHECK(!core->mount(&h,&mount,&info));
+    for(unsigned k=0;k<16;k++){
+        char name[40];snprintf(name,sizeof(name),"/another-long-name-%02u.txt",k);
+        CHECK(!core->create(mount,name,IFS_FS_ENTRY_FILE));
+        CHECK(!core->write(mount,name,0,src,k+1));
+    }
+    CHECK(!core->unmount(mount));
+    CHECK(!core->mount(&ro,&mount,&info));
+    CHECK(!core->read(mount,"/another-long-name-11.txt",0,got,12)&&!memcmp(got,src,12));
+    CHECK(!vol->check(mount,0,&count)&&!count);
+    CHECK(!core->unmount(mount));
+    printf("JFS fileset switch and ownership validation sector %u PASS\n",m.sector);
     result=0;
 done:
     close(m.fd);dlclose(lib);return result;
