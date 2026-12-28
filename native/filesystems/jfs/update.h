@@ -21,6 +21,7 @@ static State *clone_state(const Volume *v)
 }
 static int submit(Volume *v,State *s)
 {
+    if(!tree_fits(s)){release(v,s);return IFS_FS_NO_SPACE;}
     for(unsigned j=0;j<FILES;j++){
         File *f=s->file+j;
         clear_bytes(f->name+f->len,NAME_LIMIT+1-f->len);
@@ -120,6 +121,31 @@ static unsigned choose(const State *s,const Plan *q,unsigned n)
 }
 static int vacant(const State *s,const Plan *q,unsigned b,unsigned n)
 {return b>=FIRST&&b<=s->end&&n<=s->end-b&&!conflict_end(s,q,b,n);}
+/* Preserve the old generation. A write that cannot fit in one free
+ * span can still use disjoint intervals. Allocate all new runs before
+ * issuing the first data write. A relocation always requires its exact
+ * prevalidated destination. */
+static int allocate_data(const State *s,File *f,unsigned dest,unsigned n)
+{
+    if(!n)return 0;
+    if(dest)return vacant(s,NULL,dest,n)?add_run(f,dest,n):IFS_FS_NO_SPACE;
+    unsigned pos=choose(s,NULL,n);
+    if(pos)return add_run(f,pos,n);
+    pos=FIRST;
+    while(n&&pos<s->end){
+        unsigned skip=conflict_end(s,NULL,pos,1);
+        if(skip){pos=skip;continue;}
+        unsigned low=1,high=n<s->end-pos?n:s->end-pos;
+        while(low<high){
+            unsigned mid=low+(high-low+1)/2;
+            if(conflict_end(s,NULL,pos,mid))high=mid-1;
+            else low=mid;
+        }
+        int rc=add_run(f,pos,low);if(rc)return rc;
+        pos+=low;n-=low;
+    }
+    return n?IFS_FS_NO_SPACE:0;
+}
 static int subrange(const File *f,File *next,unsigned start,unsigned end)
 {
     unsigned at=0;
@@ -139,13 +165,12 @@ static int replace(Volume *v,unsigned i,uint64_t at,const uint8_t *src,
     unsigned end=dest?total:blocks((unsigned)(at+n));
     if(size<old->size)first=end=total;
     if(end>total||first>end)return IFS_FS_INVALID;
-    unsigned count=end-first,start=dest?dest:count?choose(before,NULL,count):0;
-    if(count&&!vacant(before,NULL,start,count))return IFS_FS_NO_SPACE;
+    unsigned count=end-first;
     State *s=clone_state(v);if(!s)return IFS_FS_NO_MEMORY;
     File *f=s->file+i;f->size=size;f->count=0;
     if(!dest)f->stamp=now(v);
     int rc=subrange(old,f,0,first);
-    if(!rc)rc=add_run(f,start,count);
+    if(!rc)rc=allocate_data(before,f,dest,count);
     if(!rc&&total>end)rc=subrange(old,f,end,total);
     uint8_t page[B];
     for(unsigned j=0;!rc&&j<count;j++){
@@ -160,7 +185,9 @@ static int replace(Volume *v,unsigned i,uint64_t at,const uint8_t *src,
             uint64_t a=lo>at?lo:at,z=hi<at+n?hi:at+n;
             copy_bytes(page+(a-lo),src+(a-at),(unsigned)(z-a));
         }
-        rc=page_io(v,start+j,page,0);
+        unsigned target=ptr_at(f,logical);
+        if(!target){rc=IFS_FS_CORRUPT;break;}
+        rc=page_io(v,target,page,0);
     }
     if(rc){release(v,s);return rc;}
     return submit(v,s);
@@ -169,7 +196,8 @@ static int change_data(Volume *v,const char *path,uint64_t at,const void *src,un
 {
     int rc=writable(v);if(rc)return rc;
     if(!src&&n)return IFS_FS_INVALID;
-    if(at>MAX_DATA*B||n>MAX_DATA*B-at)return IFS_FS_NO_SPACE;
+    const uint64_t capacity=(uint64_t)((const State *)v->state)->end*B;
+    if(at>capacity||n>capacity-at)return IFS_FS_NO_SPACE;
     State *s=v->state;unsigned len;
     int i=find_file(s,path,&len);
     if(i<0)return i==-2?IFS_FS_INVALID:IFS_FS_NOT_FOUND;

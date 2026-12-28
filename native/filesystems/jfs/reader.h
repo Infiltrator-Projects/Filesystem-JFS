@@ -225,7 +225,7 @@ static int directory(const Volume*v,const uint8_t*inode,const char*name,unsigned
 static int info_raw(void*volume,IfsFsVolumeInfoV2*out)
 {
  Volume*v=volume;if(!v||!out||out->structure_bytes<sizeof(*out))return IFS_FS_INVALID;
- out->variant=v->version;out->max_name_bytes=v->state?63:255;out->block_bytes=PAGE;
+ out->variant=v->version;out->max_name_bytes=255;out->block_bytes=PAGE;
  out->total_bytes=v->host->volume_bytes;out->free_bytes=v->free*PAGE;return IFS_FS_OK;
 }
 static void destroy(Volume*v)

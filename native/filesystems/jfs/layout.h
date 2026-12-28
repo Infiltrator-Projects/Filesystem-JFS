@@ -3,8 +3,8 @@
  * include/jfs_{dinode,dtree,dmap,imap,logmgr,superblock}.h.
  * One dmap per allocation group, one active fileset IAG.
  */
-enum { B=PAGE, AG=8192, BMAP=16, MAX_AG=64, FILES=20, RUNS=16,
-       NAME_LIMIT=63, MAX_DATA=16384, FIRST=128, FLAGS=0x10000900 };
+enum { B=PAGE, AG=8192, BMAP=16, MAX_AG=64, FILES=32-4, RUNS=16,
+       NAME_LIMIT=255, FIRST=128, FLAGS=0x10000900 };
 typedef struct {unsigned at,n;} Run;
 typedef struct {
     char name[NAME_LIMIT+1];
@@ -122,12 +122,12 @@ static void imap_page(const State *s,unsigned table,unsigned aggregate_map,unsig
     }
     clear_bytes(p,B);
     if(!part){
-        p32(p,UINT32_MAX);p32(p+4,1);p32(p+8,32);p32(p+12,free);p32(p+16,4);p32(p+20,2);
+        p32(p,UINT32_MAX);if(!free)p32(p+2048,UINT32_MAX);p32(p+4,1);p32(p+8,32);p32(p+12,free);p32(p+16,4);p32(p+20,2);
         p32(p+2056,32);p32(p+2060,free);
         for(unsigned k=1;k<128;k++){p32(p+2048+16*k,UINT32_MAX);p32(p+2052+16*k,UINT32_MAX);}
     }else{
         for(unsigned off=12;off<=44;off+=4)p32(p+off,off==32?0x7fffffffu:UINT32_MAX);
-        p32(p+48,0x80000000u);p32(p+64,free);p32(p+68,127);
+        p32(p+48,0x80000000u);if(!free)p32(p+32,UINT32_MAX);p32(p+64,free);p32(p+68,127);
         p32(p+2048,mask);p32(p+2560,mask);pxd(p+3072,table,4);
     }
 }
@@ -146,6 +146,15 @@ static int before_name(const File *a,const File *b)
 }
 /* JFS legacy leaf heads store 13 UTF-16 code units. Continuations
  * carry another 15. The encoded ordering table points only to heads. */
+static int tree_fits(const State *s)
+{
+    /* Five of 128 slots belong to the leaf header and ordering table.
+     * Each head carries 13 units, with 15 units per continuation. */
+    unsigned slots_used=0;
+    for(unsigned i=0;i<FILES;i++)if(s->file[i].len)
+        slots_used+=(s->file[i].len+16)/15;
+    return slots_used<=128-5;
+}
 static void tree(const State *s,Table *t)
 {
     unsigned order[FILES],n=0,need=0,table=table_at(s);

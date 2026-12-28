@@ -50,7 +50,7 @@ static int decode_table(Volume *v,State *s,Table *t,Maps *m)
         f->len=n;copy_bytes(f->name,name,n);
         rc=disk_block(v,base+id/8,page);if(rc)return rc;
         const uint8_t *p=page+(id%8)*512;
-        if(le64(p+24)>(uint64_t)MAX_DATA*B||le16(p+242)>2+RUNS||le16(p+242)<2)
+        if(le64(p+24)>(uint64_t)s->end*B||le16(p+242)>2+RUNS||le16(p+242)<2)
             return IFS_FS_UNSUPPORTED;
         f->size=le32(p+24);f->stamp=le32(p+72);
         for(unsigned k=2;k<le16(p+242);k++){
@@ -60,6 +60,7 @@ static int decode_table(Volume *v,State *s,Table *t,Maps *m)
             rc=add_run(f,(unsigned)b,len);if(rc)return rc;
         }
     }
+    if(!tree_fits(s))return IFS_FS_CORRUPT;
     tree(s,t);
     rc=table_io(v,s,t,1);if(rc)return rc;
     return describe(s,m,t->external);

@@ -155,11 +155,29 @@ int main(int argc,char **argv)
     CHECK(!core->read(mount,"/tail",0,got,65537)&&!memcmp(got,src,511)&&got[65536]=='Z');
     for(unsigned i=511;i<65536;i++)CHECK(!got[i]);
     CHECK(!core->remove(mount,"/tail"));
+    CHECK(info.max_name_bytes>=255);
+    char wide[257];memset(wide,'z',sizeof wide);wide[0]='/';wide[sizeof wide-1]=0;
+    CHECK(!core->create(mount,wide,IFS_FS_ENTRY_FILE));
+    CHECK(!core->write(mount,wide,(66u<<20)-1,"Z",1));
+    CHECK(core->write(mount,wide,UINT64_MAX-1,"BAD",3)!=0);
+    for(unsigned extra=0;extra<22;extra++){
+        char tmp[32];snprintf(tmp,sizeof tmp,"/file%02u",extra);
+        CHECK(!core->create(mount,tmp,IFS_FS_ENTRY_FILE));
+    }
     CHECK(!core->unmount(mount));
     CHECK(!core->mount(&ro,&mount,&info));
     CHECK(core->read(mount,"/tail",0,got,1)==IFS_FS_NOT_FOUND);
+    CHECK(!core->read(mount,wide,(66u<<20)-2,got,2)&&!got[0]&&got[1]=='Z');
+    CHECK(!core->read(mount,wide,0,got,4096));
+    for(unsigned z=0;z<4096;z++)CHECK(!got[z]);
+    CHECK(!vol->check(mount,0,&count)&&!count);
+    printf("JFS sector %u 255-byte name, 66 MiB write, 22 extra files and remount PASS\n",m.sector);
     CHECK(!core->unmount(mount));
     CHECK(!core->mount(&h,&mount,&info));
+    for(unsigned extra=0;extra<22;extra++){
+        char tmp[32];snprintf(tmp,sizeof tmp,"/file%02u",extra);
+        CHECK(!core->remove(mount,tmp));
+    }
     for(unsigned k=0;k<16;k++){
         char name[40];snprintf(name,sizeof(name),"/another-long-name-%02u.txt",k);
         CHECK(!core->create(mount,name,IFS_FS_ENTRY_FILE));
