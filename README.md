@@ -13,6 +13,8 @@
 - Treat any discovered incompatibility as a defect, even after a stable release. Keep implementation completion, original-system interoperability and release status distinct; explicitly record unverified scope and do not claim full compatibility before it is demonstrated.
 
 
+Read-only BOOT sessions can open a stable, clean image without requesting the writer’s exclusive lock. All updates still require exclusive access and durable writes. A shared read-only session does not coordinate with an external writer.
+
 ## Offline JFS support
 
 This standalone Common V2 provider formats JFS v1 with 4096-byte blocks, native 512-byte accounting units, an inline log, two superblocks, primary and secondary aggregate inode tables and an ordinary fileset. Images range from 64 MiB to 2 GiB in 4096-byte increments. The current fileset uses the free inodes in its first inode extent (28 slots) and a shared directory leaf, with printable ASCII names up to 255 bytes. File size depends on volume capacity and the 16 inline extent records. Writes may use disjoint free regions. The root can grow from inline slots to one 4096-byte external directory leaf. Foreign media continue to use the restricted JFS v1/v2 offline reader.

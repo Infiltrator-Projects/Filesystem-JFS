@@ -133,7 +133,12 @@ int main(int argc,char **argv){
   if(argc==3){
    expect(core,&h,&c,IFS_FS_OK);
    void *v=NULL;IfsFsVolumeInfoV2 info={.structure_bytes=sizeof(info)};
-   assert(core->mount(&h,&v,&info)==IFS_FS_ACCESS&&!v);
+   /* BOOT and image readers share stable read-only media. No write
+    * permission follows from a successful read-only mount. */
+   assert(core->mount(&h,&v,&info)==IFS_FS_OK&&v);
+   assert(core->write(v,"/proof.bin",0,"X",1)==IFS_FS_ACCESS);
+   assert(core->unmount(v)==IFS_FS_OK);
+   v=NULL;
    h.capabilities|=IFS_FS_HOST_EXCLUSIVE;
    int rc=core->mount(&h,&v,&info);
    if(rc)fprintf(stderr,"native JFS mount failed: %d\n",rc);

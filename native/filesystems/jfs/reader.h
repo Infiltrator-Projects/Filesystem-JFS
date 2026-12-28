@@ -240,7 +240,7 @@ static int mount_foreign(const IfsFsHostRuntimeV2*h,void**out,IfsFsVolumeInfoV2*
  uint8_t s[512],backup[512],page[PAGE],root[512];uint32_t version;
  if(!out||!vi||vi->structure_bytes<sizeof(*vi)||!ifs_fs_host_v2_valid(h))return IFS_FS_INVALID;
  *out=NULL;
- if((h->capabilities&(IFS_FS_HOST_READ_ONLY|IFS_FS_HOST_EXCLUSIVE))!=(IFS_FS_HOST_READ_ONLY|IFS_FS_HOST_EXCLUSIVE))return IFS_FS_ACCESS;
+ if(!(h->capabilities&IFS_FS_HOST_READ_ONLY))return IFS_FS_ACCESS;
  int rc=identify(h,&version);if(rc)return rc;
  rc=read_bytes(h,0x8000,s,sizeof(s));if(rc)return rc;
  rc=read_bytes(h,0xf000,backup,sizeof(backup));if(rc)return rc;
