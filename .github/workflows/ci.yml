@@ -144,8 +144,47 @@ jobs:
           "$work/media" preflight-mutations jfs
           "$work/media" qualify-recovery jfs
 
+  linux-exchange:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Infiltrator-Projects/Libraries
+          ref: ecacf55dda7d9cdcd3ec55cfb53321c099531d06
+          path: Libraries
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Infiltrator-Projects/Boot
+          ref: 9f74b8d41046a1351d26d328f0eeef68cd647692
+          path: exchange-boot
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: Infiltrator-Projects/Libraries
+          ref: 75a99474380a886ca7e8e29205d7e46ebd9f01d0
+          path: exchange-headers
+          persist-credentials: false
+      - name: Linux, JFS and BOOT on independently created media
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends jfsutils
+          if ! sudo modprobe jfs; then
+            sudo apt-get install -y --no-install-recommends "linux-modules-extra-$(uname -r)"
+            sudo modprobe jfs
+          fi
+          sh scripts/build-release.sh portable dist
+          dpkg-deb -x "dist/infiltrator-filesystem-jfs_$(cat VERSION)_amd64.deb" exchange-pkg
+          module=$PWD/exchange-pkg/System/Filesystems/JFS.so
+          cmp build/JFS.so "$module"
+          bash tests/kernel-exchange.sh jfs "$module"
   publish:
-    needs: [recognition, media]
+    needs: [recognition, media, linux-exchange]
     if: github.ref == 'refs/heads/main'
     runs-on: [self-hosted, Linux, X64, linux-native]
     permissions:
