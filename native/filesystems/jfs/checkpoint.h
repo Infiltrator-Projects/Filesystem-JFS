@@ -16,7 +16,10 @@ static int checkpoint_headers(Volume *v,State *s)
     unsigned flags=le32(actual+36);
     if(le32(actual+4)!=1u||(flags!=FLAGS&&flags!=(FLAGS|0x200000u))||
        le32(actual+16)!=B||le32(actual+40))return IFS_FS_UNSUPPORTED;
-    s->indexed=flags!=FLAGS;s->logdev=le32(actual+64);s->serial=le32(actual+68);
+    /* jfsutils places the initial four inode blocks before its map. */
+    s->indexed=flags!=FLAGS;
+    if(s->indexed)s->fmap+=4;
+    s->logdev=le32(actual+64);s->serial=le32(actual+68);
     s->created=le32(actual+88);copy_bytes(s->uuid,actual+136,16);copy_bytes(s->label,actual+152,16);
     if(!s->created||zeroes(s->uuid,16))return IFS_FS_CORRUPT;
     superblock(s,expected,0);p32(expected+36,flags);
@@ -48,7 +51,7 @@ static int checkpoint_file(const State *s,const uint8_t *p,File *f)
         const uint8_t *r=p+224+16*i;
         uint64_t b=pxd_address(r+8);unsigned n=pxd_length(r+8);
         if(r[0]||xad_offset(r)!=offset)return IFS_FS_UNSUPPORTED;
-        if(!n||b<s->fmap+2||b>=s->end||n>s->end-b||n>blocks(f->size)-offset)
+        if(!n||b<s->aim+6||b>=s->end||n>s->end-b||n>blocks(f->size)-offset)
             return IFS_FS_CORRUPT;
         int rc=add_run(f,(unsigned)b,n);if(rc)return rc;
         offset+=n;
@@ -65,7 +68,9 @@ static int checkpoint_namespace(Volume *v,State *s)
     if(s->indexed){
         s->next_cookie=le32(root+120);
         if(s->next_cookie<2||s->next_cookie>14)return IFS_FS_UNSUPPORTED;
-        if(le64(root+24)!=(s->next_cookie==2?1u:8*(s->next_cookie-2)))return IFS_FS_CORRUPT;
+        if(s->next_cookie==2){
+            if(root[241]||(le64(root+24)!=1&&le64(root+24)!=256))return IFS_FS_CORRUPT;
+        }else if(le64(root+24)!=8*(s->next_cookie-2))return IFS_FS_CORRUPT;
     }
     unsigned cookies=0;
     File *previous=NULL;
@@ -146,7 +151,8 @@ static int open_checkpoint(Volume *v)
     rc=checkpoint_system(v,s);if(rc)return rc;
     uint8_t page[B];rc=disk_block(v,s->fmap+1,page);if(rc)return rc;
     uint64_t at=pxd_address(page+3072);
-    if(pxd_length(page+3072)!=4||at<s->fmap+2||at>FIRST-4)
+    if(pxd_length(page+3072)!=4||at<s->aim+6||at>FIRST-4||
+       (at<s->fmap+2&&at+4>s->fmap))
         return IFS_FS_UNSUPPORTED;
     s->live_table=(unsigned)at;
     rc=disk_block(v,s->live_table,page);if(rc)return rc;
@@ -175,7 +181,7 @@ static int open_checkpoint(Volume *v)
 static unsigned shadow_table(const Volume *v,const State *s)
 {
     unsigned run=0;
-    for(unsigned b=s->fmap+2;b<FIRST;b++){
+    for(unsigned b=s->aim+6;b<FIRST;b++){
         if(v->allocated[b/8]&(1u<<(b%8)))run=0;
         else if(++run==4)return b-3;
     }

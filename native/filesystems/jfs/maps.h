@@ -38,14 +38,15 @@ static int claim(Maps *m,unsigned b)
 static int describe(State *s,Maps *m,unsigned external)
 {
     clear_bytes(m,sizeof(*m));
-    for(unsigned b=0;b<s->fmap+2;b++)claim(m,b);
+    for(unsigned b=0;b<s->aim+6;b++)claim(m,b);
+    for(unsigned b=0;b<2;b++)claim(m,s->fmap+b);
     for(unsigned b=0;b<4+external;b++)
         if(claim(m,table_at(s)+b))return IFS_FS_CORRUPT;
     for(unsigned i=0;i<FILES;i++){
         const File *f=s->file+i;unsigned n=blocks(f->size),seen=0;
         for(unsigned j=0;j<f->count;j++){
             Run r=f->run[j];
-            if(!r.n||r.n>n-seen||r.at<(s->live_table?s->fmap+2:FIRST)||r.at>=s->end||r.n>s->end-r.at)
+            if(!r.n||r.n>n-seen||r.at<(s->live_table?s->aim+6:FIRST)||r.at>=s->end||r.n>s->end-r.at)
                 return IFS_FS_CORRUPT;
             for(unsigned k=r.at;k<r.at+r.n;k++){int rc=claim(m,k);if(rc)return rc;}
             seen+=r.n;
