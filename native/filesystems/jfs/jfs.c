@@ -4,7 +4,7 @@
  * Recognition is not evidence of a safe mounted namespace or mutation.
  */
 #include <infiltratr/filesystem_module_v2.h>
-#include <infiltratr/filesystem_partition_provider_v2.h>
+#include "filesystem_partition_provider_v2.h"
 static inline uint32_t le16(const uint8_t *p){return p[0]|((uint32_t)p[1]<<8);}
 static inline uint32_t le32(const uint8_t *p){return le16(p)|(le16(p+2)<<16);}
 static inline uint64_t le64(const uint8_t *p){return le32(p)|((uint64_t)le32(p+4)<<32);}
