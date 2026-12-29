@@ -35,6 +35,15 @@ jobs:
           od -Ax -tx4 -j 61440 -N 128 build/foreign.img
           sha256sum build/foreign.img > build/before
           build/test_jfs ./build/JFS.so build/foreign.img
+          for sector in 512 4096; do
+            target=build/indexed-$sector.img
+            if ! build/test_offline ./build/JFS.so "$target" "$sector" build/foreign.img; then
+              python3 tests/inspect-checkpoint.py "$target"
+              exit 1
+            fi
+            LC_ALL=C fsck.jfs -fn "$target" 2>&1 | tee "build/indexed-$sector.log"
+            grep -Fq 'Filesystem is clean.' "build/indexed-$sector.log"
+          done
           sha256sum -c build/before
       - name: Check native volumes against independent jfsutils
         run: |
@@ -50,6 +59,7 @@ jobs:
           make CFLAGS="-O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer" check
 
   media:
+    needs: recognition
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -145,6 +155,7 @@ jobs:
           "$work/media" qualify-recovery jfs
 
   linux-exchange:
+    needs: recognition
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -265,4 +276,4 @@ jobs:
           test ! -e "$package_root/$pdf"
           test ! -e "$package_root/$so"
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
-          gh release create "v$version" --target "$GITHUB_SHA" --title "JFS v$version" --notes "Standalone JFS v1 formatter and bounded offline file operations, external directory leaf, extent mapping and fileset switching. Includes extended interruption, independent kernel readback, jfsutils and package checks. Arbitrary foreign writes and original OS/2 operation remain unqualified." "dist/$deb" "$run"
+          gh release create "v$version" --target "$GITHUB_SHA" --title "JFS v$version" --notes "Standalone JFS v1 formatter and bounded offline file operations, external directory leaf, extent mapping and fileset switching. Includes clean inline Linux checkpoints, indexed directory mutation, kernel exchange, jfsutils and package checks. Arbitrary foreign writes and original OS/2 operation remain unqualified." "dist/$deb" "$run"

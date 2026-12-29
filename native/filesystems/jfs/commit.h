@@ -142,8 +142,10 @@ static int open_native(Volume *v)
     if(!rc)refresh(v,s,m);
     release(v,t);release(v,m);return rc;
 }
+#include "checkpoint.h"
 static int commit_state(Volume *v,State *s)
 {
+    if(s->live_table)return commit_checkpoint(v,s);
     Table *t=reserve(v,sizeof(*t));Maps *m=reserve(v,sizeof(*m));
     if(!t||!m){release(v,t);release(v,m);return IFS_FS_NO_MEMORY;}
     s->bank^=1;

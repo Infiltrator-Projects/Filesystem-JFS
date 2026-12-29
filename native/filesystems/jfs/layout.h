@@ -9,11 +9,15 @@ typedef struct {unsigned at,n;} Run;
 typedef struct {
     char name[NAME_LIMIT+1];
     unsigned len,size,count,stamp;
+    unsigned cookie; /* persistent directory index when JFS_DIR_INDEX is set */
     Run run[RUNS];
 } File;
 typedef struct {
     unsigned end,groups,phys,logn,log,workspace,aim,fmap,bank,created,free;
     uint8_t uuid[16],label[16];
+    /* Imported Linux checkpoints use the active native inode extent.
+     * The original formatter retains its two deterministic table positions. */
+    unsigned live_table,indexed,next_cookie,serial,logdev;
     File file[FILES];
 } State;
 typedef struct {uint8_t ctl[B],l0[B],dmap[MAX_AG][B];} Maps;
@@ -59,7 +63,7 @@ static int geometry(const Volume *v,State *s)
     s->groups=(s->end+AG-1)/AG;s->aim=BMAP+5+s->groups;s->fmap=s->aim+6;
     return s->groups<=MAX_AG&&s->fmap+12<=FIRST?0:IFS_FS_UNSUPPORTED;
 }
-static unsigned table_at(const State *s){return s->fmap+2+s->bank*5;}
+static unsigned table_at(const State *s){return s->live_table?s->live_table:s->fmap+2+s->bank*5;}
 static void pxd(uint8_t *p,unsigned at,unsigned count){p32(p,count);p32(p+4,at);}
 static void superblock(const State *s,uint8_t *p,unsigned dirty)
 {
@@ -146,13 +150,16 @@ static int before_name(const File *a,const File *b)
 }
 /* JFS legacy leaf heads store 13 UTF-16 code units. Continuations
  * carry another 15. The encoded ordering table points only to heads. */
+static unsigned name_slots(const State *s,const File *f)
+{return (f->len+(s->indexed?18u:16u))/15u;}
 static int tree_fits(const State *s)
 {
     /* Five of 128 slots belong to the leaf header and ordering table.
      * Each head carries 13 units, with 15 units per continuation. */
     unsigned slots_used=0;
     for(unsigned i=0;i<FILES;i++)if(s->file[i].len)
-        slots_used+=(s->file[i].len+16)/15;
+        slots_used+=name_slots(s,s->file+i);
+    if(s->live_table)return slots_used<=8;
     return slots_used<=128-5;
 }
 static void tree(const State *s,Table *t)
@@ -165,7 +172,7 @@ static void tree(const State *s,Table *t)
         const File *f=s->file+i;if(!f->len)continue;
         unsigned j=n++;
         while(j&&before_name(f,s->file+order[j-1])){order[j]=order[j-1];j--;}
-        order[j]=i;need+=(f->len+16)/15;
+        order[j]=i;need+=name_slots(s,f);
         unsigned id=i+4;
         uint8_t *d=t->table[id/8]+(id%8)*512;
         extent_inode(d,s->created,16,id,table,0100644,blocks(f->size),f->size,f->run,f->count);
@@ -182,11 +189,20 @@ static void tree(const State *s,Table *t)
         index=p+32;k=5;
     }else p[16]=0x83;
     p[17]=(uint8_t)n;
+    if(s->indexed){
+        p32(inode+120,s->next_cookie);
+        p64(inode+24,n?(s->next_cookie-2u)*8u:1u);
+    }
     for(unsigned j=0;j<n;j++){
         unsigned i=order[j];const File *f=s->file+i;
         index[j]=(uint8_t)k;uint8_t *d=p+k*32;unsigned at=0;
         p32(d,i+4);d[5]=(uint8_t)f->len;
-        for(;at<f->len&&at<13;at++)p16(d+6+at*2,(uint8_t)f->name[at]);
+        if(s->indexed){
+            p32(d+28,f->cookie);
+            uint8_t *entry=inode+128+8*(f->cookie-2);
+            entry[1]=1;entry[2]=(uint8_t)j;
+        }
+        for(;at<f->len&&at<(s->indexed?11u:13u);at++)p16(d+6+at*2,(uint8_t)f->name[at]);
         d[4]=(uint8_t)(at==f->len?255:k+1);k++;
         while(at<f->len){
             unsigned len=f->len-at;if(len>15)len=15;

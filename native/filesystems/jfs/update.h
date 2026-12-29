@@ -75,7 +75,13 @@ static int change_entry(Volume *v,const char *src,const char *dest,uint32_t type
     }
     State *next=clone_state(v);if(!next)return IFS_FS_NO_MEMORY;
     File *f=next->file+i;
-    if(!dest)f->stamp=now(v);
+    if(!dest){
+        f->stamp=now(v);
+        if(next->indexed){
+            if(next->next_cookie>13){release(v,next);return IFS_FS_NO_SPACE;}
+            f->cookie=next->next_cookie++;
+        }
+    }
     f->len=n;copy_bytes(f->name,(dest?dest:src)+1,n+1);
     return submit(v,next);
 }
@@ -85,7 +91,12 @@ static int remove_impl(Volume *v,const char *path)
     unsigned n=0;int i=find_file(v->state,path,&n);
     if(i<0)return i==-2?IFS_FS_INVALID:IFS_FS_NOT_FOUND;
     State *s=clone_state(v);if(!s)return IFS_FS_NO_MEMORY;
-    clear_bytes(s->file+i,sizeof(File));return submit(v,s);
+    clear_bytes(s->file+i,sizeof(File));
+    if(s->indexed){
+        unsigned used=0;
+        for(unsigned k=0;k<FILES;k++)used+=!!s->file[k].len;
+        if(!used)s->next_cookie=2;
+    }return submit(v,s);
 }
 /* A candidate span may intersect several files or previous plan
  * reservations. Advance past the entire conflict and check again. */

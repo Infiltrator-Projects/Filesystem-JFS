@@ -31,14 +31,15 @@ static int mount_volume(const IfsFsHostRuntimeV2 *h,void **out,IfsFsVolumeInfoV2
         uint8_t sb[512];rc=ifs_fs_host_read_bytes_v2(h,8u*B,sb,sizeof(sb));
         /* Native mounts update s_logdev and s_logserial without
          * changing the format version or aggregate flags. */
-        if(!rc&&(variant!=1||le32(sb+36)!=FLAGS||le32(sb+16)!=B||
-                 le32(sb+64)||le32(sb+68))){
-            rc=writer?IFS_FS_UNSUPPORTED:mount_foreign(h,out,info);
+        int imported=!rc&&(variant!=1||le32(sb+36)!=FLAGS||le32(sb+16)!=B||
+                            le32(sb+64)||le32(sb+68));
+        if(imported&&!writer){
+            rc=mount_foreign(h,out,info);
         }else if(!rc){
             Volume *v=new_volume(h);
             if(!v)rc=IFS_FS_NO_MEMORY;
             else{
-                rc=open_native(v);
+                rc=imported?open_checkpoint(v):open_native(v);
                 if(!rc&&v->dirty&&!writer)rc=IFS_FS_BUSY;
                 if(!rc)rc=info_raw(v,info);
                 if(!rc)rc=ifs_fs_session_publish_v2(&sessions,&v->session,v,out);
@@ -62,7 +63,8 @@ static int check_impl(Volume *v,uint32_t flags,uint64_t *errors)
     if(!v->state)return IFS_FS_UNSUPPORTED;
     if(v->dirty){*errors=1;return IFS_FS_CORRUPT;}
     Volume *fresh=new_volume(v->host);if(!fresh)return IFS_FS_NO_MEMORY;
-    int rc=open_native(fresh);
+    const State *state=v->state;
+    int rc=state->live_table?open_checkpoint(fresh):open_native(fresh);
     if(!rc&&(fresh->dirty||
         !equal(fresh->state,v->state,sizeof(State))))rc=IFS_FS_CORRUPT;
     destroy(fresh);

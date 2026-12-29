@@ -46,7 +46,7 @@ static int cancelled(void *ctx){(void)ctx;return 0;}
 #define CHECK(x) do {if(!(x)){fprintf(stderr,"JFS format line %d: %s\n",__LINE__,#x);goto done;}}while(0)
 int main(int argc,char **argv)
 {
-    if(argc!=4)return 2;
+    if(argc!=4&&argc!=5)return 2;
     void *lib=dlopen(argv[1],RTLD_NOW|RTLD_LOCAL);
     if(!lib){fprintf(stderr,"%s\n",dlerror());return 2;}
     IfsFsModuleApiEntryV2 get=NULL;
@@ -81,6 +81,40 @@ int main(int argc,char **argv)
     CHECK(vol->format(&h,3,NULL,0)==IFS_FS_UNSUPPORTED&&!m.writes);
     IfsFsVolumeInfoV2 info={.structure_bytes=sizeof(info)};
     void *mount=NULL,*other=NULL;
+    if(argc==5){
+        /* Seed only a newly created regular file. The formatter's original
+         * remains read-only and is hashed again by the caller. */
+        int source=open(argv[4],O_RDONLY|O_NOFOLLOW);CHECK(source>=0);
+        CHECK(lseek(source,0,SEEK_END)==(off_t)m.bytes);
+        uint8_t buf[65536];
+        for(off_t off=0;off<(off_t)m.bytes;off+=sizeof(buf)){
+            CHECK(pread(source,buf,sizeof(buf),off)==(ssize_t)sizeof(buf));
+            CHECK(pwrite(m.fd,buf,sizeof(buf),off)==(ssize_t)sizeof(buf));
+        }
+        CHECK(!close(source)&&!fsync(m.fd));
+        int opened=core->mount(&h,&mount,&info);
+        if(opened)fprintf(stderr,"mkfs.jfs writable mount rc=%d\n",opened);
+        CHECK(!opened&&mount&&!m.writes);
+        CHECK(!core->create(mount,"/one",IFS_FS_ENTRY_FILE));
+        CHECK(!core->write(mount,"/one",0,"KEEP",4));
+        CHECK(!core->create(mount,"/two",IFS_FS_ENTRY_FILE));
+        CHECK(!core->write(mount,"/two",0,"two",3));
+        CHECK(!core->rename(mount,"/one","/z-continued-name.bin"));
+        CHECK(!core->remove(mount,"/two"));
+        CHECK(!core->unmount(mount));
+        mount=NULL;CHECK(!core->mount(&h,&mount,&info));
+        uint64_t errors=0;
+        CHECK(!vol->check(mount,0,&errors)&&!errors);
+        CHECK(!core->create(mount,"/alpha",IFS_FS_ENTRY_FILE));
+        CHECK(!core->write(mount,"/alpha",0,"alpha",5));
+        CHECK(!core->unmount(mount));
+        mount=NULL;CHECK(!core->mount(&ro,&mount,&info));
+        CHECK(!core->read(mount,"/z-continued-name.bin",0,buf,4)&&!memcmp(buf,"KEEP",4));
+        CHECK(!core->read(mount,"/alpha",0,buf,5)&&!memcmp(buf,"alpha",5));
+        CHECK(!core->unmount(mount));
+        puts("JFS independent indexed create, rename, delete, reuse and remount PASS");
+        result=0;goto done;
+    }
     CHECK(!vol->format(&h,variant,"TEST",0));
     CHECK(!core->mount(&h,&mount,&info));
     CHECK(core->mount(&ro,&other,&info)==IFS_FS_BUSY&&!other);
