@@ -87,7 +87,7 @@ jobs:
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
           dpkg-deb -x "dist/filesystem-jfs_$(cat VERSION)_amd64.deb" "$work"
-          export IFS_TEST_MODULE_PARENT="$work/System"
+          export IFS_TEST_MODULE_PARENT="$work/System/Libraries"
           module="$IFS_TEST_MODULE_PARENT/Filesystems/JFS.so"
           cmp build/JFS.so "$module"
           bash tests/check-single-driver.sh "$module"
@@ -191,7 +191,7 @@ jobs:
           fi
           sh scripts/build-release.sh portable dist
           dpkg-deb -x "dist/filesystem-jfs_$(cat VERSION)_amd64.deb" exchange-pkg
-          module=$PWD/exchange-pkg/System/Filesystems/JFS.so
+          module=$PWD/exchange-pkg/System/Libraries/Filesystems/JFS.so
           cmp build/JFS.so "$module"
           bash tests/kernel-exchange.sh jfs "$module"
   publish:
@@ -248,8 +248,8 @@ jobs:
           chmod +x "$run"
           "$run" --profile aggressive --system-package-mode --build-only --output "$work/native"
           deb="filesystem-jfs_${version}_amd64.deb"
-          pdf="System/Resources/Documentation/Filesystem-JFS.pdf"
-          so="System/Filesystems/JFS.so"
+          pdf="System/Resources/Manuals/Filesystems/JFS.pdf"
+          so="System/Libraries/Filesystems/JFS.so"
           for package in "dist/$deb" "$work/native/$deb"; do
             test "$(dpkg-deb -f "$package" Package)" = 'filesystem-jfs'
             test "$(dpkg-deb -f "$package" Version)" = "$version"
