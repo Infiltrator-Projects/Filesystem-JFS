@@ -86,7 +86,7 @@ jobs:
           sh scripts/build-release.sh portable dist
           work=$(mktemp -d)
           trap 'rm -rf "$work"' EXIT
-          dpkg-deb -x "dist/infiltrator-filesystem-jfs_$(cat VERSION)_amd64.deb" "$work"
+          dpkg-deb -x "dist/filesystem-jfs_$(cat VERSION)_amd64.deb" "$work"
           export IFS_TEST_MODULE_PARENT="$work/System"
           module="$IFS_TEST_MODULE_PARENT/Filesystems/JFS.so"
           cmp build/JFS.so "$module"
@@ -190,7 +190,7 @@ jobs:
             sudo modprobe jfs
           fi
           sh scripts/build-release.sh portable dist
-          dpkg-deb -x "dist/infiltrator-filesystem-jfs_$(cat VERSION)_amd64.deb" exchange-pkg
+          dpkg-deb -x "dist/filesystem-jfs_$(cat VERSION)_amd64.deb" exchange-pkg
           module=$PWD/exchange-pkg/System/Filesystems/JFS.so
           cmp build/JFS.so "$module"
           bash tests/kernel-exchange.sh jfs "$module"
@@ -247,11 +247,11 @@ jobs:
           sed -e "s/@SOURCE@/$GITHUB_SHA/g" -e "s/@COMMON@/$common/g" -e "s/@SOURCE_HASH@/$source_hash/g" -e "s/@COMMON_HASH@/$common_hash/g" -e "s/@VERSION@/$version/g" scripts/installer.in > "$run"
           chmod +x "$run"
           "$run" --profile aggressive --system-package-mode --build-only --output "$work/native"
-          deb="infiltrator-filesystem-jfs_${version}_amd64.deb"
+          deb="filesystem-jfs_${version}_amd64.deb"
           pdf="System/Resources/Documentation/Filesystem-JFS.pdf"
           so="System/Filesystems/JFS.so"
           for package in "dist/$deb" "$work/native/$deb"; do
-            test "$(dpkg-deb -f "$package" Package)" = 'infiltrator-filesystem-jfs'
+            test "$(dpkg-deb -f "$package" Package)" = 'filesystem-jfs'
             test "$(dpkg-deb -f "$package" Version)" = "$version"
             test "$(dpkg-deb -f "$package" Architecture)" = amd64
             expected=$(printf './%s\n' "$pdf" "$so" | sort)
@@ -272,7 +272,7 @@ jobs:
           dpkg --force-not-root --force-depends --log="$work/dpkg.log" --root "$package_root" --install "$work/native/$deb"
           cmp "docs/JFS.pdf" "$package_root/$pdf"
           cmp "$work/extract/$so" "$package_root/$so"
-          dpkg --force-not-root --log="$work/dpkg.log" --root "$package_root" --purge infiltrator-filesystem-jfs
+          dpkg --force-not-root --log="$work/dpkg.log" --root "$package_root" --purge filesystem-jfs
           test ! -e "$package_root/$pdf"
           test ! -e "$package_root/$so"
           test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
